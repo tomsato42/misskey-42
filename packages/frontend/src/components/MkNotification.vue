@@ -99,7 +99,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<span v-else-if="notification.type === 'calendarEventReminder'">{{ getCalendarReminderHeading(notification.reminderKind) }}</span>
 			<span v-else-if="notification.type === 'calendarEventUpdated'">{{ getCalendarUpdateHeading(notification.updateKind) }}</span>
 			<span v-else-if="notification.type === 'pairClosed'">{{ i18n.ts._notification.pairClosed }}</span>
-			<span v-else-if="notification.type === 'intraProjectFinished'">{{ i18n.ts._notification.intraProjectFinished }}</span>
+			<span v-else-if="notification.type === 'intraProjectFinished'">{{ notification.intraProjectResult.validated ? i18n.ts._notification.intraProjectFinished : i18n.ts._notification.intraProjectFailed }}</span>
 			<span v-else-if="notification.type === 'intraProjectsRefreshed'">{{ i18n.ts._intraProjectResult.share }}</span>
 			<span v-else-if="notification.type === 'intraLevelUp'">{{ i18n.ts._notification.intraLevelUp }}</span>
 			<MkA v-else-if="notification.type === 'pairJoinRequested' || notification.type === 'pairAccepted' || notification.type === 'pairInvited' || notification.type === 'pairApplicationCancelled' || notification.type === 'calendarEventInvited' || notification.type === 'acquaintanceSuggested' || notification.type === 'acquaintanceJoined'" v-user-preview="notification.user.id" :class="$style.headerName" :to="userPage(notification.user)"><MkUserName :user="notification.user"/></MkA>

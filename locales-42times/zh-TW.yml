@@ -98,6 +98,7 @@ _notification:
   pairInvitedText: "您受邀參加 {project} 的組隊招募"
   pairApplicationCancelledText: "{project} 組隊招募的專案已變更，您的參加申請已被撤回"
   intraProjectFinished: "專案已完成"
+  intraProjectFailed: "分享"
   intraProjectsRefreshed: "專案取得完成"
   intraProjectsRefreshFailed: "無法取得專案"
   intraLevelUp: "等級提升了"

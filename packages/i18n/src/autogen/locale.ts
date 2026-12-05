@@ -11378,6 +11378,10 @@ export interface Locale extends ILocale {
          */
         "intraProjectFinished": string;
         /**
+         * 共有する
+         */
+        "intraProjectFailed": string;
+        /**
          * 課題の取得が終わりました
          */
         "intraProjectsRefreshed": string;

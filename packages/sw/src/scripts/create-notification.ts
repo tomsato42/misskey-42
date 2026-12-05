@@ -278,7 +278,8 @@ async function composeNotification(data: PushNotificationDataMap[keyof PushNotif
 				}
 
 				case 'intraProjectFinished':
-					return [`${i18n.ts._notification.intraProjectFinished}: ${data.body.intraProjectResult.projectName}`, {
+					// 不合格のときは「課題が終わりました」ではなく、前向きな見出しにする
+					return [`${data.body.intraProjectResult.validated ? i18n.ts._notification.intraProjectFinished : i18n.ts._notification.intraProjectFailed}: ${data.body.intraProjectResult.projectName}`, {
 						body: `${data.body.intraProjectResult.finalMark}${i18n.ts._intraProjectResult.outOf} ${data.body.intraProjectResult.validated ? i18n.ts._intraProjectResult.success : i18n.ts._intraProjectResult.fail}`,
 						badge: iconUrl('medal'),
 						data,
