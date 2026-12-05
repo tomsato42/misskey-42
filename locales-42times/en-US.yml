@@ -96,6 +96,7 @@ _notification:
   pairInvitedText: "You've been invited to the {project} recruitment"
   pairApplicationCancelledText: "The projects in the {project} recruitment changed, so your request to join was withdrawn"
   intraProjectFinished: "Project finished"
+  intraProjectFailed: "Share"
   intraProjectsRefreshed: "Finished fetching projects"
   intraProjectsRefreshFailed: "Couldn't fetch projects"
   intraLevelUp: "You leveled up"

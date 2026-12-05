@@ -3006,6 +3006,7 @@ _notification:
   pairInvitedText: "{project} のペア募集に招待されました"
   pairApplicationCancelledText: "{project} のペア募集の課題が変わり、参加希望が取り下げになりました"
   intraProjectFinished: "課題が終わりました"
+  intraProjectFailed: "共有する"
   intraProjectsRefreshed: "課題の取得が終わりました"
   intraProjectsRefreshFailed: "課題を取得できませんでした"
   intraLevelUp: "レベルが上がりました"

@@ -74,6 +74,7 @@ _notification:
   pairInvitedText: "{project} 팀원 모집에 초대받았습니다"
   pairApplicationCancelledText: "{project} 팀원 모집의 과제가 바뀌어 참가 신청이 취소되었습니다"
   intraProjectFinished: "과제가 끝났습니다"
+  intraProjectFailed: "공유하기"
   intraProjectsRefreshed: "과제를 다 가져왔습니다"
   intraProjectsRefreshFailed: "과제를 가져오지 못했습니다"
   intraLevelUp: "레벨이 올랐습니다"
