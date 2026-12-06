@@ -10,6 +10,7 @@ import {
 	extractProjectResults,
 	extractTeamMembers,
 	findNewlyMarkedResults,
+	shouldNotifyProjectResult,
 	extractSubmissions,
 	getAttemptNumber,
 } from '@/core/intra/intra-project-result.js';
@@ -89,6 +90,13 @@ describe('findNewlyMarkedResults', () => {
 	test('結果が出てから時間が経ったものと、日時が分からないものは返さない', () => {
 		const old = result({ markedAt: new Date(now.getTime() - RESULT_NOTIFICATION_WINDOW - 1) });
 		expect(findNewlyMarkedResults([], [old, result({ projectsUserId: 2, markedAt: null })], now)).toEqual([]);
+	});
+});
+
+describe('shouldNotifyProjectResult', () => {
+	test('合格した課題だけ通知する', () => {
+		expect(shouldNotifyProjectResult(result({ validated: true }))).toBe(true);
+		expect(shouldNotifyProjectResult(result({ validated: false, finalMark: 0 }))).toBe(false);
 	});
 });
 

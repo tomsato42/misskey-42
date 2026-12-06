@@ -1806,7 +1806,7 @@ _initialTutorial:
     tryPosting: "試しに「投稿する」を押してみましょう(練習なので実際には投稿されません)"
     posted: "点数・outstanding の星・チームのメンバーが付いたノートになります"
     step1: "課題が終わる"
-    step1Description: "点数が付くと通知が届く"
+    step1Description: "合格すると通知が届く"
     step2: "投稿する"
     step2Description: "通知か「点数を共有」から投稿"
     step3: "再取得"

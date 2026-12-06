@@ -61,7 +61,7 @@ _initialTutorial:
     tryPosting: "Try pressing \"Post\" (this is just practice, so nothing will actually be posted)"
     posted: "It becomes a note with the score, outstanding stars, and team members"
     step1: "Finish a project"
-    step1Description: "You'll be notified when it's graded"
+    step1Description: "You'll be notified when you pass"
     step2: "Post"
     step2Description: "Post from the notification or from \"Share scores\""
     step3: "Refresh"

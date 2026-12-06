@@ -17,7 +17,7 @@ import { isDuplicateKeyValueError } from '@/misc/is-duplicate-key-value-error.js
 import { bindThis } from '@/decorators.js';
 import type Logger from '@/logger.js';
 import { IntraApiService } from './IntraApiService.js';
-import { countOutstandingFlags, extractProjectResults, extractSubmissions, extractTeamMembers, findNewlyMarkedResults, getAttemptNumber } from './intra-project-result.js';
+import { countOutstandingFlags, extractProjectResults, extractSubmissions, extractTeamMembers, findNewlyMarkedResults, getAttemptNumber, shouldNotifyProjectResult } from './intra-project-result.js';
 import type { IntraProjectResultMember, IntraProjectResultValues, IntraProjectSubmission } from './intra-project-result.js';
 import type { IntraProjectUser } from './intra-project.js';
 
@@ -120,13 +120,15 @@ export class IntraProjectResultService {
 		for (const result of newlyMarked) {
 			const saved = await this.intraProjectResultsRepository.findOneBy({ userId, projectsUserId: result.projectsUserId });
 			if (saved == null) continue;
-			this.notificationService.createNotification(userId, 'intraProjectFinished', {
-				intraProjectResultId: saved.id,
-				projectSlug: saved.projectSlug,
-				projectName: saved.projectName,
-				finalMark: saved.finalMark,
-				validated: saved.validated,
-			});
+			if (shouldNotifyProjectResult(saved)) {
+				this.notificationService.createNotification(userId, 'intraProjectFinished', {
+					intraProjectResultId: saved.id,
+					projectSlug: saved.projectSlug,
+					projectName: saved.projectName,
+					finalMark: saved.finalMark,
+					validated: saved.validated,
+				});
+			}
 			// 投稿するときに待たないよう、チームのメンバーと outstanding の数を先に取得しておく
 			await this.ensureDetails(saved).catch(err => {
 				this.logger.warn(`Failed to fetch details of intra project result ${saved.id}: ${err instanceof Error ? err.message : String(err)}`);

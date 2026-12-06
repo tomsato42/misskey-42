@@ -109,6 +109,13 @@ export function findNewlyMarkedResults(
 }
 
 /**
+ * 結果が出たことを通知するか。不合格の課題は、本人が不快にならないよう通知しない (「点数を共有」には出る)
+ */
+export function shouldNotifyProjectResult(result: Pick<IntraProjectResultValues, 'validated'>): boolean {
+	return result.validated;
+}
+
+/**
  * チームのメンバー。ID とログイン名が無いものは除く
  */
 export function extractTeamMembers(team: IntraTeam): IntraProjectResultMember[] {
