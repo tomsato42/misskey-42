@@ -39,7 +39,7 @@ _initialTutorial:
     tryPosting: "「게시하기」를 한번 눌러 보세요 (연습이라 실제로 게시되지는 않습니다)"
     posted: "점수, outstanding 별, 팀 멤버가 붙은 노트가 됩니다"
     step1: "과제 종료"
-    step1Description: "점수가 매겨지면 알림이 옴"
+    step1Description: "통과하면 알림이 옴"
     step2: "게시하기"
     step2Description: "알림이나 「점수 공유」에서 게시"
     step3: "다시 가져오기"

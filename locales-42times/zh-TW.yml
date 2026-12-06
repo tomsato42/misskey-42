@@ -63,7 +63,7 @@ _initialTutorial:
     tryPosting: "試著按下「發布」吧（這是練習，不會真的發布）"
     posted: "會成為附有分數、outstanding 星星與團隊成員的貼文"
     step1: "完成專案"
-    step1Description: "評分後會收到通知"
+    step1Description: "通過後會收到通知"
     step2: "發布"
     step2Description: "從通知或「分享分數」發布"
     step3: "重新取得"

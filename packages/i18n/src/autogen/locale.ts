@@ -7089,7 +7089,7 @@ export interface Locale extends ILocale {
              */
             "step1": string;
             /**
-             * 点数が付くと通知が届く
+             * 合格すると通知が届く
              */
             "step1Description": string;
             /**

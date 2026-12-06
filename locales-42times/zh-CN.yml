@@ -39,7 +39,7 @@ _initialTutorial:
     tryPosting: "试着点击「发帖」吧（这只是练习，不会真的发帖）"
     posted: "会成为一条附有分数、outstanding 星星和队伍成员的帖子"
     step1: "项目完成"
-    step1Description: "评分后会收到通知"
+    step1Description: "通过后会收到通知"
     step2: "发帖"
     step2Description: "从通知或「分享分数」发帖"
     step3: "重新获取"
