@@ -4,7 +4,7 @@
  */
 
 import { Inject, Injectable, OnApplicationShutdown } from '@nestjs/common';
-import type { SummalyResult } from '@misskey-dev/summaly';
+import type { SummalyInstance, SummalyResult } from '@misskey-dev/summaly';
 import { DI } from '@/di-symbols.js';
 import type { Config } from '@/config.js';
 import { HttpRequestService } from '@/core/HttpRequestService.js';
@@ -17,6 +17,8 @@ import { UtilityService } from '@/core/UtilityService.js';
 import { bindThis } from '@/decorators.js';
 import { ApiError } from '@/server/api/error.js';
 import { MiMeta } from '@/models/Meta.js';
+import { isIntraMode } from '@/core/intra/intra-visitor.js';
+import { AuthenticateService, AuthenticationError } from '@/server/api/AuthenticateService.js';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 
 @Injectable()
@@ -24,6 +26,7 @@ export class UrlPreviewService implements OnApplicationShutdown {
 	private logger: Logger;
 	private summaryCache: MemoryKVCache<SummalyResult>;
 	private readonly summalyDefaultUserAgent: string;
+	private summalyInstance: Promise<SummalyInstance> | null = null;
 
 	constructor(
 		@Inject(DI.config)
@@ -35,6 +38,7 @@ export class UrlPreviewService implements OnApplicationShutdown {
 		private httpRequestService: HttpRequestService,
 		private utilityService: UtilityService,
 		private loggerService: LoggerService,
+		private authenticateService: AuthenticateService,
 	) {
 		this.logger = this.loggerService.getLogger('url-preview');
 		this.summaryCache = new MemoryKVCache<SummalyResult>(1000 * 60 * 60, 100); // 1h, 100件
@@ -56,6 +60,19 @@ export class UrlPreviewService implements OnApplicationShutdown {
 		request: FastifyRequest<{ Querystring: { url: string; lang?: string; } }>,
 		reply: FastifyReply,
 	): Promise<object | undefined> {
+		// 42 intra 連携が有効なとき (学内SNSモード) は、未ログインの訪問者にサーバーから外部の URL を取得させない
+		if (isIntraMode(this.config) && !(await this.isAuthenticated(request))) {
+			reply.code(401);
+			reply.header('WWW-Authenticate', 'Bearer realm="Misskey"');
+			return {
+				error: new ApiError({
+					message: 'Credential required.',
+					code: 'CREDENTIAL_REQUIRED',
+					id: '1384574d-a912-4b81-8601-c7b1c4085df1',
+				}),
+			};
+		}
+
 		const url = request.query.url;
 		if (typeof url !== 'string') {
 			reply.code(400);
@@ -118,14 +135,15 @@ export class UrlPreviewService implements OnApplicationShutdown {
 			}
 
 			// Cache 1day
-			reply.header('Cache-Control', 'max-age=86400, immutable');
+			// 学内SNSモードではログインしたユーザーにだけ返すので、共有キャッシュに保存させない
+			reply.header('Cache-Control', isIntraMode(this.config) ? 'private, max-age=86400, immutable' : 'max-age=86400, immutable');
 
 			return summary;
 		} catch (err) {
 			this.logger.warn(`Failed to get preview of ${url}: ${err}`);
 
 			reply.code(422);
-			reply.header('Cache-Control', 'max-age=86400, immutable');
+			reply.header('Cache-Control', isIntraMode(this.config) ? 'private, max-age=86400, immutable' : 'max-age=86400, immutable');
 			return {
 				error: new ApiError({
 					message: 'Failed to get preview',
@@ -136,17 +154,58 @@ export class UrlPreviewService implements OnApplicationShutdown {
 		}
 	}
 
+	/**
+	 * Authorization ヘッダーのトークンで、ログインしたユーザーからのリクエストか確かめる
+	 */
+	@bindThis
+	private async isAuthenticated(request: FastifyRequest): Promise<boolean> {
+		// https://datatracker.ietf.org/doc/html/rfc6750.html#section-2.1 (case sensitive)
+		const token = request.headers.authorization?.startsWith('Bearer ')
+			? request.headers.authorization.slice(7)
+			: null;
+		if (token == null) return false;
+
+		try {
+			const [user] = await this.authenticateService.authenticate(token);
+			return user != null && !user.isSuspended;
+		} catch (err) {
+			if (err instanceof AuthenticationError) return false;
+			throw err;
+		}
+	}
+
+	@bindThis
+	private getSummaly(): Promise<SummalyInstance> {
+		this.summalyInstance ??= (async () => {
+			const [{ createSummaly }, { InProcessCoordinator }] = await Promise.all([
+				import('@misskey-dev/summaly'),
+				import('@misskey-dev/summaly/cache'),
+			]);
+
+			// ここでは不変の条件のみ指定
+			return createSummaly({
+				agent: {
+					http: this.httpRequestService.httpAgent,
+					https: this.httpRequestService.httpsAgent,
+				},
+				coordinator: new InProcessCoordinator(),
+			});
+		})().catch(err => {
+			// 読み込みに失敗した場合は次回の呼び出しで再試行する
+			this.summalyInstance = null;
+			throw err;
+		});
+
+		return this.summalyInstance;
+	}
+
 	@bindThis
 	private async fetchSummary(url: string, lang?: string): Promise<SummalyResult> {
-		const { summaly } = await import('@misskey-dev/summaly');
+		const summaly = await this.getSummaly();
 
 		return summaly(url, {
 			followRedirects: this.meta.urlPreviewAllowRedirect,
 			lang: lang ?? 'ja-JP',
-			agent: {
-				http: this.httpRequestService.httpAgent,
-				https: this.httpRequestService.httpsAgent,
-			},
 			userAgent: this.meta.urlPreviewUserAgent ?? this.summalyDefaultUserAgent,
 			operationTimeout: this.meta.urlPreviewTimeout,
 			contentLengthLimit: this.meta.urlPreviewMaximumContentLength,
@@ -176,7 +235,11 @@ export class UrlPreviewService implements OnApplicationShutdown {
 	}
 
 	@bindThis
-	public onApplicationShutdown(): void {
+	public async onApplicationShutdown(): Promise<void> {
 		this.dispose();
+
+		// 実行中の要約を待ってから接続を閉じる
+		// 閉じたインスタンスは保持したままにし、以降の呼び出しはsummaly側で拒否させる (新しいインスタンスを作らない)
+		await this.summalyInstance?.then(summaly => summaly.close(), () => {});
 	}
 }

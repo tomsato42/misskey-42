@@ -17,6 +17,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 				:src="transformPlayerUrl(player.url)"
 				frameborder="0"
 				:allow="player.allow.join('; ')"
+				referrerpolicy="strict-origin-when-cross-origin"
 				allowfullscreen
 				:style="{ opacity: iframeLoaded ? 1 : 0, transition: 'opacity 0.3s' }"
 				@load="onFrameLoad"
@@ -32,6 +33,7 @@ import { ref } from 'vue';
 import { versatileLang } from '@@/js/intl-const.js';
 import MkWindow from '@/components/MkWindow.vue';
 import { transformPlayerUrl } from '@/utility/url-preview.js';
+import { getUrlPreviewRequestInit } from '@/utility/intra-visitor.js';
 import type { SummalyResult } from '@misskey-dev/summaly';
 
 const props = defineProps<{
@@ -63,7 +65,7 @@ async function ytFetch() {
 			return;
 		}
 
-		const res = await window.fetch(`/url?url=${encodeURIComponent(requestUrl.href)}&lang=${versatileLang}`);
+		const res = await window.fetch(`/url?url=${encodeURIComponent(requestUrl.href)}&lang=${versatileLang}`, getUrlPreviewRequestInit());
 		info = await res.json() as SummalyResult;
 	} else {
 		info = props.urlOrSummalyResult;

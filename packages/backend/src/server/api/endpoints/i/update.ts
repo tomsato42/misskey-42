@@ -7,15 +7,16 @@ import RE2 from 're2';
 import * as mfm from 'mfm-js';
 import { Inject, Injectable } from '@nestjs/common';
 import ms from 'ms';
-import * as htmlParser from 'node-html-parser';
-import { extractCustomEmojisFromMfm } from '@/misc/extract-custom-emojis-from-mfm.js';
+import { findOne } from 'domutils';
+import { extractCustomEmojisFromMfm, extractCustomEmojisFromProfileFields } from '@/misc/extract-custom-emojis-from-mfm.js';
 import { extractHashtags } from '@/misc/extract-hashtags.js';
 import * as Acct from '@/misc/acct.js';
 import type { UsersRepository, DriveFilesRepository, MiMeta, UserProfilesRepository, PagesRepository } from '@/models/_.js';
 import type { MiLocalUser, MiUser } from '@/models/User.js';
-import { birthdaySchema, descriptionSchema, followedMessageSchema, locationSchema, nameSchema } from '@/models/User.js';
+import { birthdaySchema, descriptionSchema, fieldNameSchema, fieldValueSchema, followedMessageSchema, locationSchema, nameSchema } from '@/models/User.js';
+import { MAX_USER_EMOJIS } from '@/const.js';
 import type { MiUserProfile } from '@/models/UserProfile.js';
-import { normalizeForSearch } from '@/misc/normalize-for-search.js';
+import { normalizeTag } from '@/misc/normalize-tag.js';
 import { langmap } from '@/misc/langmap.js';
 import { Endpoint } from '@/server/api/endpoint-base.js';
 import { UserEntityService } from '@/core/entities/UserEntityService.js';
@@ -33,6 +34,7 @@ import { HttpRequestService } from '@/core/HttpRequestService.js';
 import type { Config } from '@/config.js';
 import { AvatarDecorationService } from '@/core/AvatarDecorationService.js';
 import { notificationRecieveConfig } from '@/models/json-schema/user.js';
+import { parseUntrustedHtmlStream } from '@/misc/parse-untrusted-html.js';
 import { ApiLoggerService } from '../../ApiLoggerService.js';
 import { ApiError } from '../../error.js';
 
@@ -71,6 +73,18 @@ export const meta = {
 			message: 'The file specified as a banner is not an image.',
 			code: 'BANNER_NOT_AN_IMAGE',
 			id: '75aedb19-2afd-4e6d-87fc-67941256fa60',
+		},
+
+		avatarIsSensitive: {
+			message: 'The file specified as an avatar is marked as sensitive.',
+			code: 'AVATAR_IS_SENSITIVE',
+			id: '71bb5e53-4742-4609-b465-36081e131208',
+		},
+
+		bannerIsSensitive: {
+			message: 'The file specified as a banner is marked as sensitive.',
+			code: 'BANNER_IS_SENSITIVE',
+			id: 'e148b34c-9f33-4300-93e0-7817008fb366',
 		},
 
 		noSuchPage: {
@@ -135,6 +149,9 @@ const muteWords = { type: 'array', items: { oneOf: [
 	{ type: 'string' },
 ] } } as const;
 
+/** 上限は30日程度にしておく */
+const FOLLOW_APPROVAL_MAX_SECONDS = 30 * 24 * 60 * 60;
+
 export const paramDef = {
 	type: 'object',
 	properties: {
@@ -164,8 +181,8 @@ export const paramDef = {
 			items: {
 				type: 'object',
 				properties: {
-					name: { type: 'string' },
-					value: { type: 'string' },
+					name: fieldNameSchema,
+					value: fieldValueSchema,
 				},
 				required: ['name', 'value'],
 			},
@@ -176,6 +193,9 @@ export const paramDef = {
 		publicReactions: { type: 'boolean' },
 		carefulBot: { type: 'boolean' },
 		autoAcceptFollowed: { type: 'boolean' },
+		pairInvitationsEnabled: { type: 'boolean' },
+		followApprovalLocalSeconds: { type: 'integer', nullable: true, minimum: 0, maximum: FOLLOW_APPROVAL_MAX_SECONDS },
+		followApprovalRemoteSeconds: { type: 'integer', nullable: true, minimum: 0, maximum: FOLLOW_APPROVAL_MAX_SECONDS },
 		noCrawle: { type: 'boolean' },
 		preventAiLearning: { type: 'boolean' },
 		requireSigninToViewContents: { type: 'boolean' },
@@ -217,6 +237,15 @@ export const paramDef = {
 				achievementEarned: notificationRecieveConfig,
 				app: notificationRecieveConfig,
 				test: notificationRecieveConfig,
+				pairJoinRequested: notificationRecieveConfig,
+				pairAccepted: notificationRecieveConfig,
+				pairClosed: notificationRecieveConfig,
+				pairInvited: notificationRecieveConfig,
+				pairApplicationCancelled: notificationRecieveConfig,
+				intraProjectFinished: notificationRecieveConfig,
+				intraProjectsRefreshed: notificationRecieveConfig,
+				intraLevelUp: notificationRecieveConfig,
+				acquaintanceJoined: notificationRecieveConfig,
 			},
 		},
 		emailNotificationTypes: { type: 'array', items: {
@@ -351,6 +380,9 @@ export default class extends Endpoint<typeof meta, typeof paramDef> { // eslint-
 			if (typeof ps.isBot === 'boolean') updates.isBot = ps.isBot;
 			if (typeof ps.carefulBot === 'boolean') profileUpdates.carefulBot = ps.carefulBot;
 			if (typeof ps.autoAcceptFollowed === 'boolean') profileUpdates.autoAcceptFollowed = ps.autoAcceptFollowed;
+			if (typeof ps.pairInvitationsEnabled === 'boolean') profileUpdates.pairInvitationsEnabled = ps.pairInvitationsEnabled;
+			if (ps.followApprovalLocalSeconds !== undefined) profileUpdates.followApprovalLocalSeconds = ps.followApprovalLocalSeconds;
+			if (ps.followApprovalRemoteSeconds !== undefined) profileUpdates.followApprovalRemoteSeconds = ps.followApprovalRemoteSeconds;
 			if (typeof ps.noCrawle === 'boolean') profileUpdates.noCrawle = ps.noCrawle;
 			if (typeof ps.preventAiLearning === 'boolean') profileUpdates.preventAiLearning = ps.preventAiLearning;
 			if (typeof ps.requireSigninToViewContents === 'boolean') updates.requireSigninToViewContents = ps.requireSigninToViewContents;
@@ -375,6 +407,7 @@ export default class extends Endpoint<typeof meta, typeof paramDef> { // eslint-
 
 				if (avatar == null || avatar.userId !== user.id) throw new ApiError(meta.errors.noSuchAvatar);
 				if (!avatar.type.startsWith('image/')) throw new ApiError(meta.errors.avatarNotAnImage);
+				if (avatar.isSensitive) throw new ApiError(meta.errors.avatarIsSensitive);
 
 				updates.avatarId = avatar.id;
 				updates.avatarUrl = this.driveFileEntityService.getPublicUrl(avatar, 'avatar');
@@ -393,6 +426,7 @@ export default class extends Endpoint<typeof meta, typeof paramDef> { // eslint-
 
 				if (banner == null || banner.userId !== user.id) throw new ApiError(meta.errors.noSuchBanner);
 				if (!banner.type.startsWith('image/')) throw new ApiError(meta.errors.bannerNotAnImage);
+				if (banner.isSensitive) throw new ApiError(meta.errors.bannerIsSensitive);
 
 				updates.bannerId = banner.id;
 				updates.bannerUrl = this.driveFileEntityService.getPublicUrl(banner);
@@ -499,24 +533,17 @@ export default class extends Endpoint<typeof meta, typeof paramDef> { // eslint-
 			if (newDescription != null) {
 				const tokens = mfm.parse(newDescription);
 				emojis = emojis.concat(extractCustomEmojisFromMfm(tokens));
-				tags = extractHashtags(tokens).map(tag => normalizeForSearch(tag)).splice(0, 32);
+				tags = extractHashtags(tokens).map(tag => normalizeTag(tag)).splice(0, 32);
 			}
 
-			for (const field of newFields) {
-				const nameTokens = mfm.parseSimple(field.name);
-				const valueTokens = mfm.parseSimple(field.value);
-				emojis = emojis.concat([
-					...extractCustomEmojisFromMfm(nameTokens),
-					...extractCustomEmojisFromMfm(valueTokens),
-				]);
-			}
+			emojis = emojis.concat(extractCustomEmojisFromProfileFields(newFields));
 
 			if (newFollowedMessage != null) {
 				const tokens = mfm.parse(newFollowedMessage);
 				emojis = emojis.concat(extractCustomEmojisFromMfm(tokens));
 			}
 
-			updates.emojis = emojis;
+			updates.emojis = [...new Set(emojis)].slice(0, MAX_USER_EMOJIS);
 			updates.tags = tags;
 
 			// ハッシュタグ更新
@@ -545,9 +572,9 @@ export default class extends Endpoint<typeof meta, typeof paramDef> { // eslint-
 			// Publish meUpdated event
 			this.globalEventService.publishMainStream(user.id, 'meUpdated', iObj);
 
-			// 鍵垢を解除したとき、溜まっていたフォローリクエストがあるならすべて承認
+			// 鍵垢を解除したとき、期間による承認条件も考慮してフォローリクエストを承認
 			if (user.isLocked && ps.isLocked === false) {
-				this.userFollowingService.acceptAllFollowRequests(user);
+				await this.userFollowingService.acceptAllFollowRequests(user);
 			}
 
 			// フォロワーにUpdateを配信
@@ -566,23 +593,31 @@ export default class extends Endpoint<typeof meta, typeof paramDef> { // eslint-
 		if (!URL.canParse(url)) return;
 
 		try {
-			const html = await this.httpRequestService.getHtml(url);
-
-			const doc = htmlParser.parse(html);
+			const res = await this.httpRequestService.send(url, {
+				method: 'GET',
+				headers: {
+					Accept: 'text/html, */*',
+				},
+				timeout: 5000,
+			});
 
 			const myLink = `${this.config.url}/@${user.username}`;
 
-			const aEls = Array.from(doc.getElementsByTagName('a'));
-			const linkEls = Array.from(doc.getElementsByTagName('link'));
+			// 所有確認の根拠にするので、途中で打ち切らずに最後まで読めたページだけを対象にする
+			// (途中切断・サイズ超過・深すぎるネストは throw される)
+			const doc = await parseUntrustedHtmlStream(res.body ?? []);
 
-			const includesMyLink = aEls.some(a => a.attributes.href === myLink);
-			const includesRelMeLinks = [...aEls, ...linkEls].some(link => link.attributes.rel?.split(/\s+/).includes('me') && link.attributes.href === myLink);
+			// a は rel="me" が無くてもよく、link は rel="me" が必要
+			const verified = findOne(el =>
+				el.attribs.href === myLink &&
+				(el.name === 'a' || (el.name === 'link' && el.attribs.rel?.split(/\s+/).includes('me') === true)),
+			doc) != null;
 
-			if (includesMyLink || includesRelMeLinks) {
+			if (verified) {
 				await this.userProfilesRepository.createQueryBuilder('profile').update()
 					.where('userId = :userId', { userId: user.id })
 					.set({
-						verifiedLinks: () => `array_append("verifiedLinks", :url)`,
+						verifiedLinks: () => 'array_append("verifiedLinks", :url)',
 					})
 					.setParameter('url', url)
 					.execute();

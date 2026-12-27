@@ -18,6 +18,8 @@ import type { MiMeta } from '@/models/_.js';
 import { CacheService } from '@/core/CacheService.js';
 import { bindThis } from '@/decorators.js';
 import { NotificationService } from '@/core/NotificationService.js';
+import { RoleService } from '@/core/RoleService.js';
+import { AuthenticateService } from '@/server/api/AuthenticateService.js';
 import type { MiAccessToken } from '@/models/AccessToken.js';
 import type { MiUser } from '@/models/User.js';
 import { MainChannel } from '@/server/api/stream/channels/main.js';
@@ -26,6 +28,7 @@ import { LocalTimelineChannel } from '@/server/api/stream/channels/local-timelin
 import { HybridTimelineChannel } from '@/server/api/stream/channels/hybrid-timeline.js';
 import { GlobalTimelineChannel } from '@/server/api/stream/channels/global-timeline.js';
 import { UserListChannel } from '@/server/api/stream/channels/user-list.js';
+import { ClipChannel } from '@/server/api/stream/channels/clip.js';
 import { HashtagChannel } from '@/server/api/stream/channels/hashtag.js';
 import { RoleTimelineChannel } from '@/server/api/stream/channels/role-timeline.js';
 import { AntennaChannel } from '@/server/api/stream/channels/antenna.js';
@@ -45,6 +48,9 @@ import type { EventEmitter } from 'events';
 
 const MAX_CHANNELS_PER_CONNECTION = 32;
 const MAX_SUBSCRIBING_NOTES_PER_CONNECTION = 1536;
+const MAX_BUFFERED_AMOUNT_PER_CONNECTION = 1024 * 1024 * 8; // 8MiB
+// 接続時点のキャッシュが古かった場合も反映されるよう、キャッシュの有効期間 (5分) より後に一度だけ資格情報を確かめる
+export const CREDENTIAL_REVALIDATION_DELAY = 1000 * 60 * 6;
 
 /**
  * Main stream connection
@@ -68,13 +74,17 @@ export default class Connection {
 	public userIdsWhoMeMutingRenotes: Set<string> = new Set();
 	public userMutedInstances: Set<string> = new Set();
 	private fetchIntervalId: NodeJS.Timeout | null = null;
+	private credential: string | null = null;
+	private createdAt = Date.now();
 
 	constructor(
 		private moduleRef: ModuleRef,
 		private notificationService: NotificationService,
+		private roleService: RoleService,
 		private cacheService: CacheService,
 		private channelFollowingService: ChannelFollowingService,
 		private channelMutingService: ChannelMutingService,
+		private authenticateService: AuthenticateService,
 		@Inject(DI.meta)
 		private meta: MiMeta,
 		@Inject(REQUEST)
@@ -82,11 +92,17 @@ export default class Connection {
 	) {
 		if (request.user) this.user = request.user;
 		if (request.token) this.token = request.token;
+		if (request.credential) this.credential = request.credential;
 	}
 
 	@bindThis
 	public async fetch() {
 		if (this.user == null) return;
+		if (this.credential != null && Date.now() - this.createdAt >= CREDENTIAL_REVALIDATION_DELAY) {
+			const credential = this.credential;
+			this.credential = null;
+			this.revalidateCredential(credential);
+		}
 		const [
 			userProfile,
 			following,
@@ -112,6 +128,18 @@ export default class Connection {
 		this.userIdsWhoBlockingMe = userIdsWhoBlockingMe;
 		this.userIdsWhoMeMutingRenotes = userIdsWhoMeMutingRenotes;
 		this.userMutedInstances = new Set(userProfile.mutedInstances);
+	}
+
+	@bindThis
+	private async revalidateCredential(credential: string): Promise<void> {
+		if (this.user == null) return;
+		const valid = await this.authenticateService.isCredentialValid(credential, this.user.id, this.token ?? null).catch(() => null);
+		if (valid == null) {
+			// 確認できなかった場合は次回に再試行する
+			this.credential = credential;
+		} else if (!valid) {
+			this.wsConnection?.close(1008);
+		}
 	}
 
 	@bindThis
@@ -237,7 +265,7 @@ export default class Connection {
 			}
 
 			// 公開範囲がフォロワーで自分がフォロワーでない
-			if (data.body.visibility === 'followers' && !Object.hasOwn(this.following, data.body.userId)) {
+			if (data.body.visibility === 'followers' && (this.user == null || (!Object.hasOwn(this.following, data.body.userId) && data.body.replyUserId !== this.user.id && !(data.body.mentions?.includes(this.user.id) ?? false)))) {
 				return;
 			}
 		}
@@ -282,10 +310,18 @@ export default class Connection {
 	 */
 	@bindThis
 	public sendMessageToWs(type: string, payload: JsonObject) {
-		this.wsConnection.send(JSON.stringify({
+		const message = JSON.stringify({
 			type: type,
 			body: payload,
-		}));
+		});
+
+		// 受信が追いつかないクライアントのために送信バッファを溜め続けないよう、閾値を超えたら切断して再接続させる
+		if (this.wsConnection.bufferedAmount + Buffer.byteLength(message) > MAX_BUFFERED_AMOUNT_PER_CONNECTION) {
+			this.wsConnection.terminate();
+			return;
+		}
+
+		this.wsConnection.send(message);
 	}
 
 	/**
@@ -309,6 +345,10 @@ export default class Connection {
 
 		if (this.token && ((channelConstructor.kind && !this.token.permission.some(p => p === channelConstructor.kind))
 			|| (!channelConstructor.kind && channelConstructor.requireCredential))) {
+			return;
+		}
+
+		if (channelConstructor.requireModerator && !await this.roleService.isModerator(this.user ?? null)) {
 			return;
 		}
 
@@ -353,6 +393,7 @@ export default class Connection {
 			case 'hybridTimeline': return HybridTimelineChannel;
 			case 'globalTimeline': return GlobalTimelineChannel;
 			case 'userList': return UserListChannel;
+			case 'clip': return ClipChannel;
 			case 'hashtag': return HashtagChannel;
 			case 'roleTimeline': return RoleTimelineChannel;
 			case 'antenna': return AntennaChannel;
@@ -424,4 +465,6 @@ export default class Connection {
 export interface ConnectionRequest {
 	user: MiUser | null | undefined,
 	token: MiAccessToken | null | undefined,
+	/** 認証に使ったトークン */
+	credential?: string | null,
 }

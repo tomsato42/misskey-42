@@ -13,7 +13,7 @@ import { CaptchaService } from '@/core/CaptchaService.js';
 import { IdService } from '@/core/IdService.js';
 import { SignupService } from '@/core/SignupService.js';
 import { UserEntityService } from '@/core/entities/UserEntityService.js';
-import { EmailService } from '@/core/EmailService.js';
+import { EmailService } from '@/core/email/EmailService.js';
 import { MiLocalUser } from '@/models/User.js';
 import { FastifyReplyError } from '@/misc/fastify-reply-error.js';
 import { bindThis } from '@/decorators.js';
@@ -75,6 +75,12 @@ export class SignupApiService {
 		}>,
 		reply: FastifyReply,
 	) {
+		// 42 intra 連携が有効なときは intra でのみ登録できる。
+		// 初期セットアップの管理者アカウントは admin/accounts/create で作成するため、ここで拒否しても影響しない
+		if (this.config.intra != null) {
+			throw new FastifyReplyError(403, 'SIGNUP_DISABLED');
+		}
+
 		const body = request.body;
 
 		// Verify *Captcha
@@ -336,9 +342,19 @@ export class SignupApiService {
 
 	@bindThis
 	public async signupPending(request: FastifyRequest<{ Body: { code: string; } }>, reply: FastifyReply) {
+		// 連携を有効にする前の /signup で作られた、メール認証待ちのユーザーも登録させない
+		if (this.config.intra != null) {
+			throw new FastifyReplyError(403, 'SIGNUP_DISABLED');
+		}
+
 		const body = request.body;
 
 		const code = body['code'];
+
+		if (typeof code !== 'string') {
+			reply.code(400);
+			return;
+		}
 
 		try {
 			const pendingUser = await this.userPendingsRepository.findOneByOrFail({ code });

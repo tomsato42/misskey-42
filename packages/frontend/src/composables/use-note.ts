@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { Ref } from 'vue';
 import * as mfm from 'mfm-js';
 import * as Misskey from 'misskey-js';
@@ -12,7 +12,7 @@ import { shouldCollapsed } from '@@/js/collapsed.js';
 import { host } from '@@/js/config.js';
 import { pleaseLogin } from '@/utility/please-login.js';
 import type { OpenOnRemoteOptions } from '@/utility/please-login.js';
-import { checkWordMute } from '@/utility/check-word-mute.js';
+import { checkNoteWordMute } from '@/utility/check-word-mute.js';
 import { misskeyApi } from '@/utility/misskey-api.js';
 import * as sound from '@/utility/sound.js';
 import * as os from '@/os.js';
@@ -25,6 +25,7 @@ import { useTooltip } from '@/composables/use-tooltip.js';
 import { claimAchievement } from '@/utility/achievements.js';
 import { showMovedDialog } from '@/utility/show-moved-dialog.js';
 import { getAppearNote } from '@/utility/get-appear-note.js';
+import { fetchCachedTranslation } from '@/utility/cached-translation.js';
 import { prefer } from '@/preferences.js';
 import { getPluginHandlers } from '@/plugin.js';
 import { $i } from '@/i.js';
@@ -33,11 +34,10 @@ import { globalEvents, useGlobalEvent } from '@/events.js';
 import MkUsersTooltip from '@/components/MkUsersTooltip.vue';
 import MkReactionsViewerDetails from '@/components/MkReactionsViewer.details.vue';
 import MkRippleEffect from '@/components/MkRippleEffect.vue';
-import { notePage } from '@/filters/note.js';
+import { notePage } from '@@/js/note.js';
 import type { DI as DIType } from '@/di.js';
 import type { ExtractInjectedType } from '@/types/misc.js';
 import type { MenuItem } from '@/types/menu.js';
-import type { WordMuteResult } from '@/utility/check-word-mute.js';
 
 export interface UseNoteProps {
 	note: Misskey.entities.Note;
@@ -61,25 +61,6 @@ export interface UseNoteOptions {
 	inChannel?: ExtractInjectedType<typeof DIType['inChannel']>;
 	currentClip?: Ref<Misskey.entities.Clip | null> | null;
 	currentAntenna?: Ref<Misskey.entities.Antenna | null> | null;
-}
-
-export function checkNoteWordMute(
-	noteToCheck: Misskey.entities.Note,
-	user: typeof $i,
-	mutedWords: Array<string | string[]> | null,
-): WordMuteResult {
-	if (mutedWords != null) {
-		const result = checkWordMute(noteToCheck, user, mutedWords);
-		if (Array.isArray(result)) return result;
-
-		const replyResult = noteToCheck.reply && checkWordMute(noteToCheck.reply, user, mutedWords);
-		if (Array.isArray(replyResult)) return replyResult;
-
-		const renoteResult = noteToCheck.renote && checkWordMute(noteToCheck.renote, user, mutedWords);
-		if (Array.isArray(renoteResult)) return renoteResult;
-	}
-
-	return false;
 }
 
 export function checkBuiltinSoftMute(
@@ -154,13 +135,31 @@ export function useNote(
 	const hardMuted = props.withHardMute && $i ? checkNoteWordMute(appearNote, $i, $i.hardMutedWords) : false;
 
 	// 導出値
-	// rawNote / appearNote / $i.id / prefer.s は変化しないので一度だけ計算する
+	// rawNote / appearNote / $i.id / prefer.s は変化しないので一度だけ計算する (本文と CW を除く)
 	const isMyRenote = $i != null && ($i.id === rawNote.userId);
-	const parsed = appearNote.text ? mfm.parse(appearNote.text) : null;
-	const urls = parsed ? extractUrlFromMfm(parsed).filter((url) => appearNote.renote?.url !== url && appearNote.renote?.uri !== url) : null;
-	const isLong = shouldCollapsed(appearNote, urls ?? []);
-	const collapsed = ref(appearNote.cw == null && isLong);
-	const canRenote = ['public', 'home'].includes(appearNote.visibility) || (appearNote.visibility === 'followers' && appearNote.userId === $i?.id);
+	// 42times: 本文と CW は編集で変わるので $appearNote から求める
+	const parsed = computed(() => $appearNote.text ? mfm.parse($appearNote.text) : null);
+	const urls = computed(() => parsed.value ? extractUrlFromMfm(parsed.value).filter((url) => appearNote.renote?.url !== url && appearNote.renote?.uri !== url) : null);
+	const isLong = computed(() => shouldCollapsed({ ...appearNote, text: $appearNote.text, cw: $appearNote.cw }, urls.value ?? []));
+	const collapsed = ref(appearNote.cw == null && isLong.value);
+	// 編集で長さや CW が変わったら、折りたたみを付け直し、前の本文の翻訳を消す
+	watch(() => [$appearNote.text, $appearNote.cw], () => {
+		collapsed.value = $appearNote.cw == null && isLong.value;
+		translation.value = null;
+	});
+	// 42times: 誰かが自分の言語に訳していれば、最初から訳を出す
+	if (!props.mock && !hideByPlugin) {
+		const text = $appearNote.text;
+		const cw = $appearNote.cw;
+		fetchCachedTranslation({ id: appearNote.id, updatedAt: $appearNote.updatedAt, text, cw }).then(cached => {
+			// 待つあいだに編集されたり、メニューから翻訳したりしていたら使わない
+			if (cached == null || translation.value != null || translating.value) return;
+			if ($appearNote.text !== text || $appearNote.cw !== cw) return;
+			translation.value = cached;
+		});
+	}
+	// 42times: ロールでノートを作れなくした (リアクションだけできる) 人はリノートもできない
+	const canRenote = $i?.policies.canCreateNote !== false && (['public', 'home'].includes(appearNote.visibility) || (appearNote.visibility === 'followers' && appearNote.userId === $i?.id));
 	const showTicker = (prefer.s.instanceTicker === 'always') || (prefer.s.instanceTicker === 'remote' && appearNote.user.instance);
 	const renoteCollapsed = ref(prefer.s.collapseRenotes && isRenote && (($i && ($i.id === rawNote.userId || $i.id === appearNote.userId)) || ($appearNote.myReaction != null)));
 
@@ -221,6 +220,7 @@ export function useNote(
 	// 共通アクション関数群
 	async function renote() {
 		if (props.mock) return;
+		if ($i?.policies.canCreateNote === false) return;
 		const isLoggedIn = await pleaseLogin({ openOnRemote: pleaseLoginContext });
 		if (!isLoggedIn) return;
 		showMovedDialog();

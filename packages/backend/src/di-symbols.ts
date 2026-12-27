@@ -11,6 +11,7 @@ export const DI = {
 	redis: Symbol('redis'),
 	redisForPub: Symbol('redisForPub'),
 	redisForSub: Symbol('redisForSub'),
+	redisForQueueProducers: Symbol('redisForQueueProducers'),
 	redisForTimelines: Symbol('redisForTimelines'),
 	redisForReactions: Symbol('redisForReactions'),
 
@@ -91,5 +92,20 @@ export const DI = {
 	bubbleGameRecordsRepository: Symbol('bubbleGameRecordsRepository'),
 	reversiGamesRepository: Symbol('reversiGamesRepository'),
 	noteDraftsRepository: Symbol('noteDraftsRepository'),
+	intraRolesRepository: Symbol('intraRolesRepository'),
+	calendarEventsRepository: Symbol('calendarEventsRepository'),
+	calendarEventSubscriptionsRepository: Symbol('calendarEventSubscriptionsRepository'),
+	calendarEventNotesRepository: Symbol('calendarEventNotesRepository'),
+	calendarEventRemindersRepository: Symbol('calendarEventRemindersRepository'),
+	calendarEventInvitationsRepository: Symbol('calendarEventInvitationsRepository'),
+	intraProjectsRepository: Symbol('intraProjectsRepository'),
+	intraCohortsRepository: Symbol('intraCohortsRepository'),
+	intraUserProgressesRepository: Symbol('intraUserProgressesRepository'),
+	intraProjectResultsRepository: Symbol('intraProjectResultsRepository'),
+	intraProjectNotesRepository: Symbol('intraProjectNotesRepository'),
+	intraLevelNotesRepository: Symbol('intraLevelNotesRepository'),
+	noteHistoriesRepository: Symbol('noteHistoriesRepository'),
+	pairRecruitmentsRepository: Symbol('pairRecruitmentsRepository'),
+	pairMembersRepository: Symbol('pairMembersRepository'),
 	//#endregion
 };

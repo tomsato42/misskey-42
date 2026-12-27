@@ -36,6 +36,7 @@ import type { OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
 export type RolePolicies = {
 	gtlAvailable: boolean;
 	ltlAvailable: boolean;
+	canCreateNote: boolean;
 	canPublicNote: boolean;
 	mentionLimit: number;
 	canInvite: boolean;
@@ -78,6 +79,7 @@ export type RolePolicies = {
 export const DEFAULT_POLICIES: RolePolicies = {
 	gtlAvailable: true,
 	ltlAvailable: true,
+	canCreateNote: true,
 	canPublicNote: true,
 	mentionLimit: 20,
 	canInvite: false,
@@ -406,6 +408,7 @@ export class RoleService implements OnApplicationShutdown, OnModuleInit {
 		return {
 			gtlAvailable: calc('gtlAvailable', vs => vs.some(v => v === true)),
 			ltlAvailable: calc('ltlAvailable', vs => vs.some(v => v === true)),
+			canCreateNote: calc('canCreateNote', vs => vs.some(v => v === true)),
 			canPublicNote: calc('canPublicNote', vs => vs.some(v => v === true)),
 			mentionLimit: calc('mentionLimit', vs => Math.max(...vs)),
 			canInvite: calc('canInvite', vs => vs.some(v => v === true)),
@@ -650,16 +653,20 @@ export class RoleService implements OnApplicationShutdown, OnModuleInit {
 
 	@bindThis
 	public async addNoteToRoleTimeline(note: Packed<'Note'>): Promise<void> {
-		const roles = await this.getUserRoles(note.userId);
+		if (note.visibility !== 'public') return;
 
-		const redisPipeline = this.redisForTimelines.pipeline();
+		const roles = await this.getUserRoles(note.userId);
+		let redisPipeline: Redis.ChainableCommander | undefined;
 
 		for (const role of roles) {
+			if (!role.isPublic || !role.isExplorable) continue;
+
+			redisPipeline ??= this.redisForTimelines.pipeline();
 			this.fanoutTimelineService.push(`roleTimeline:${role.id}`, note.id, 1000, redisPipeline);
 			this.globalEventService.publishRoleTimelineStream(role.id, 'note', note);
 		}
 
-		redisPipeline.exec();
+		redisPipeline?.exec();
 	}
 
 	@bindThis
