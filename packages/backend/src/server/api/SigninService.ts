@@ -13,7 +13,7 @@ import type { MiLocalUser } from '@/models/User.js';
 import { GlobalEventService } from '@/core/GlobalEventService.js';
 import { SigninEntityService } from '@/core/entities/SigninEntityService.js';
 import { bindThis } from '@/decorators.js';
-import { EmailService } from '@/core/EmailService.js';
+import { EmailService } from '@/core/email/EmailService.js';
 import { NotificationService } from '@/core/NotificationService.js';
 import { buildMediaGateCookie, issueMediaGateToken, nowUnixSec } from '@/core/media-gate/media-gate.js';
 import type { FastifyRequest, FastifyReply } from 'fastify';
